@@ -159,6 +159,22 @@ func registerPreviewFrameTests() {
         checkEqual(oriented.width, 1080, "source orientation is preserved at full resolution")
         checkEqual(oriented.height, 1920, "portrait previews keep every native row")
     })
+    Registry.shared.add(suite: "Frame preview", TestCase(name: "thumbnail fallback recovers exact presentation times and source orientation", knownBug: nil) {
+        let directory = try Temporary.directory("thumbnail-reader-fallback")
+        let source = try VideoFixture.makeMP4(in: directory, durationSeconds: 1, width: 96, height: 48, frameRate: 10)
+        let rotated = directory.appendingPathComponent("portrait.mov")
+        try await VideoFixture.rotate(source, to: rotated)
+        let asset = AVURLAsset(url: rotated)
+        for seconds in [0.0, 0.6] {
+            let frame = try await ThumbnailRegenerator.readVideoFrame(asset: asset, timeSeconds: seconds)
+            checkEqual(frame.width, 48, "fallback applies the source rotation")
+            checkEqual(frame.height, 96, "fallback retains native pixels for cropping")
+        }
+        do {
+            _ = try await ThumbnailRegenerator.readVideoFrame(asset: asset, timeSeconds: 0.65)
+            check(false, "fallback must not substitute a neighboring frame")
+        } catch FrameSamplingError.decodingFailed { }
+    })
     Registry.shared.add(suite: "Frame preview", TestCase(name: "held arrows repeat without OS repeat and stop on release", knownBug: nil) {
         try await Task { @MainActor in
             let repeater = PreviewArrowRepeater(delay: .milliseconds(20), interval: .milliseconds(10))
