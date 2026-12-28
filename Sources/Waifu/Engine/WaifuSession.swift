@@ -1007,9 +1007,14 @@ final class WaifuSession: ObservableObject, ThumbnailStore {
     /// A global visual path must stay continuous across group boundaries.
     var usesGroupRows: Bool { groupingEnabled && groupRows && !frameOrder.minimalVisualDistance.enabled }
 
+    let previewLoop = PreviewLoop()
+
     /// The target of the zoomable frame preview. Set by Space in the grid.
     @Published var previewFrame: AnalyzedFrame? {
         didSet {
+            if previewLoop.active, oldValue?.id != previewFrame?.id {
+                previewLoop.select(previewFrame, in: video?.url)
+            }
             if previewFrame == nil { previewNavigation = nil }
             if oldValue != nil, previewFrame == nil {
                 PreviewImageCache.shared.removeAll()

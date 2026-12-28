@@ -9,6 +9,75 @@ import Foundation
 /// the view: reproducing the bug needed a window, a focus engine and real key
 /// delivery, none of which the headless harness has.
 func registerPreviewKeyRoutingTests() {
+    Registry.shared.add(suite: "Preview keys", TestCase(name: "loop markers and stepping follow presentation timestamps", knownBug: nil) {
+        let timeline = SourceFrameTimeline(timestamps: [0, 0.1, 0.4, 1, 3.1, 3.4, 5])
+        var loop = PreviewLoopRange(timeline: timeline, seconds: 0.4)
+        checkEqual(loop.a, 2, "thumbnail timestamp determines A")
+        checkEqual(loop.b, 6, "last source frame is B")
+        checkEqual(loop.displayedIndex(at: 0.39), 1, "hold frame through its full duration")
+        loop.move(1, bySeconds: true)
+        checkEqual(loop.current, 5, "three seconds forward")
+        loop.mark(start: false)
+        checkEqual(loop.exclusiveEnd.seconds, 5, "B is included")
+        loop.move(-1, bySeconds: true)
+        checkEqual(loop.current, 2, "three seconds back")
+        loop.move(-1, bySeconds: false)
+        loop.mark(start: true)
+        checkEqual(loop.a, 1, "A can move before the thumbnail")
+        loop.move(1, bySeconds: false)
+        checkEqual(loop.current, 2, "single frame forward")
+        loop.reset()
+        checkEqual(loop.current, 2, "reset parks at original frame")
+        check(!loop.exclusiveEnd.isValid, "reset restores natural item end")
+    })
+
+    Registry.shared.add(suite: "Preview keys", TestCase(name: "loop playback resets and follows thumbnails within a collection", knownBug: nil) {
+        let directory = try Temporary.directory("preview-loop")
+        let url = try VideoFixture.makeMP4(in: directory, durationSeconds: 2, width: 160, height: 120, frameRate: 6)
+        let video = VideoInfo(url: url, durationSeconds: 2, width: 160, height: 120, frameRate: 6, estimatedFrameCount: 12)
+        let collection = VideoCollection(url: directory, members: [.init(video: video, offset: 0), .init(video: video, offset: 2)])
+        VideoCollection.register(collection)
+        defer { VideoCollection.release(directory) }
+        await Task { @MainActor in
+            let loop = PreviewLoop()
+            defer { loop.stop() }
+            loop.select(FrameFixture.make(id: "f4294967299", time: 2.5), in: directory)
+            loop.toggle()
+            for _ in 0..<200 where loop.active && loop.range == nil {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            checkEqual(loop.range?.a, 3, "second video uses local time")
+            checkEqual(loop.range?.b, 11, "loop ends at member boundary")
+            for key in [".", "[", ".", "]"] { check(loop.handle(key, repeated: false), "handled \(key)") }
+            checkEqual(loop.range?.a, 4, "new start")
+            checkEqual(loop.range?.b, 5, "new end")
+            _ = loop.handle("r", repeated: false)
+            check(!loop.playing, "reset keeps pause")
+            checkEqual(loop.range?.current, 3, "paused reset returns to thumbnail")
+            loop.select(FrameFixture.make(id: "f6", time: 1), in: directory)
+            check(loop.playing, "navigation starts playback")
+            checkEqual(loop.range?.a, 6, "new anchor")
+            _ = loop.handle("r", repeated: false)
+            check(loop.playing, "playing reset resumes")
+            checkEqual(loop.range?.current, 6, "playing reset uses new thumbnail")
+            loop.toggle()
+            _ = loop.handle(".", repeated: false)
+            _ = loop.handle("]", repeated: false)
+            _ = loop.handle(",", repeated: false)
+            loop.toggle()
+            var reachedB = false
+            var wrapped = false
+            for _ in 0..<200 {
+                try? await Task.sleep(for: .milliseconds(20))
+                if loop.range?.current == 7 { reachedB = true }
+                if reachedB && loop.range?.current == 6 { wrapped = true; break }
+            }
+            check(wrapped, "native playback includes B and loops back to A")
+            loop.stop()
+            check(!loop.active && loop.player == nil, "exit releases playback")
+        }.value
+    })
+
     Registry.shared.add(suite: "Preview keys", TestCase(name: "background analysis leaves preview gestures available and keeps running", knownBug: nil) {
         let directory = try Temporary.directory("preview-during-loading")
         let url = try VideoFixture.makeMP4(in: directory, durationSeconds: 2, width: 160, height: 120, frameRate: 6)

@@ -77,6 +77,20 @@ struct PreviewToggleKeyboard: NSViewRepresentable {
                             return true
                         }
 
+                        if self.closeOverlay == nil, let frame = session.previewFrame,
+                           event.type == .keyDown, !hasTextFocus, window.attachedSheet == nil,
+                           !session.isPreviewInteractionBlocked,
+                           modifiers.intersection([.command, .option, .control]).isEmpty,
+                           let key = event.charactersIgnoringModifiers?.lowercased() {
+                            if key == "p" {
+                                if !event.isARepeat && !session.previewLoop.active {
+                                    session.previewLoop.select(frame, in: session.video?.url)
+                                }
+                                return session.previewLoop.active
+                            }
+                            if session.previewLoop.handle(key, repeated: event.isARepeat) { return true }
+                        }
+
                         if event.keyCode == 49 || event.keyCode == 53 {
                             Diag.trace(.keys, .preview, message: "preview.toggle context ownerWindow=\(window.windowNumber) eventWindow=\(event.window?.windowNumber.description ?? "nil") keyWindow=\(window.isKeyWindow) previewUp=\(session.previewFrame != nil)")
                         }
@@ -93,10 +107,12 @@ struct PreviewToggleKeyboard: NSViewRepresentable {
                         case .consume: return true
                         case .toggle:
                             if let closeOverlay = self.closeOverlay { closeOverlay() }
+                            else if session.previewLoop.active { session.previewLoop.toggle() }
                             else { session.togglePreview() }
                             return true
                         case .close:
                             if let closeOverlay = self.closeOverlay { closeOverlay() }
+                            else if session.previewLoop.active { session.previewLoop.stop() }
                             else { session.previewFrame = nil }
                             return true
                         }

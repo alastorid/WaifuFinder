@@ -117,6 +117,7 @@ struct FramePreviewView: View {
                 HStack(spacing: 0) {
                     content
                         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                        .overlay { PreviewLoopOverlay(loop: session.previewLoop) }
                         .layoutPriority(1)
                         .contextMenu {
                             if let photoInfoURL {
@@ -209,6 +210,7 @@ struct FramePreviewView: View {
         }
         .onDisappear {
             Diag.trace(.preview, .focus, message: "overlay onDisappear | \(Diag.responderDescription())")
+            session.previewLoop.stop()
             removeKeyMonitor()
         }
         .onReceive(NotificationCenter.default.publisher(for: .waifuModelsChanged)) { _ in evidenceRetry = UUID() }

@@ -38,7 +38,10 @@ struct SourceFrameTimeline: Sendable {
 
     static func load(source: URL) async throws -> SourceFrameTimeline {
         if PhotosMedia.shared.isStill(source) { return SourceFrameTimeline(timestamps: [0]) }
-        let asset = try await PhotosMedia.asset(source).value
+        return try await load(asset: PhotosMedia.asset(source).value)
+    }
+
+    static func load(asset: AVAsset) async throws -> SourceFrameTimeline {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw FrameSamplingError.noVideoTrack
         }
