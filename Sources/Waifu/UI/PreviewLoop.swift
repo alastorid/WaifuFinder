@@ -58,7 +58,12 @@ struct PreviewLoopRange {
 final class PreviewLoop: ObservableObject {
     @Published private(set) var active = false
     @Published private(set) var playing = false
+    @Published private(set) var showsHelp = false
     @Published private(set) var range: PreviewLoopRange?
+    // Keep the exponent integral so opposite steps always cancel exactly.
+    @Published private var speedStep = 0
+    var speed: Float { Float(pow(1.0618, Double(speedStep))) }
+    @Published private(set) var positioned = false
     private(set) var player: AVPlayer?
     private var source: URL?
     private var selectedSeconds = 0.0
@@ -83,7 +88,7 @@ final class PreviewLoop: ObservableObject {
             }
             return
         }
-        stop()
+        unloadPlayer()
         active = true
         playing = true
         source = url
@@ -145,7 +150,18 @@ final class PreviewLoop: ObservableObject {
     }
 
     func handle(_ key: String, repeated: Bool) -> Bool {
-        guard active, ["[", "]", ",", ".", "<", ">", "r"].contains(key) else { return false }
+        guard active else { return false }
+        if key == "?" {
+            if !repeated { showsHelp.toggle() }
+            return true
+        }
+        if key == "-" || key == "=" || key == "0" {
+            // Bound held-key repeats to roughly 1/16× through 16×.
+            speedStep = key == "0" ? 0 : min(46, max(-46, speedStep + (key == "=" ? 1 : -1)))
+            if playing && seekID == nil { player?.rate = speed }
+            return true
+        }
+        guard ["[", "]", ",", ".", "<", ">", "r"].contains(key) else { return false }
         syncFrame()
         switch key {
         case "[", "]":
@@ -153,6 +169,7 @@ final class PreviewLoop: ObservableObject {
             range?.mark(start: key == "[")
         case "r":
             guard !repeated else { return true }
+            speedStep = 0
             range?.reset()
         default:
             let jump = key == "<" || key == ">"
@@ -175,12 +192,22 @@ final class PreviewLoop: ObservableObject {
             Task { @MainActor in
                 guard let self, self.seekID == id else { return }
                 self.seekID = nil
-                if finished && self.playing { self.player?.play() }
+                guard finished else { return }
+                if !self.positioned { self.positioned = true }
+                if self.playing { self.player?.rate = self.speed }
             }
         }
     }
 
     func stop() {
+        unloadPlayer()
+        showsHelp = false
+        speedStep = 0
+        playing = false
+        active = false
+    }
+
+    private func unloadPlayer() {
         loading?.cancel()
         loading = nil
         seekID = nil
@@ -190,11 +217,10 @@ final class PreviewLoop: ObservableObject {
         tick = nil
         ended = nil
         player?.pause()
+        positioned = false
         player = nil
         source = nil
         range = nil
-        playing = false
-        active = false
     }
 }
 
@@ -204,18 +230,55 @@ struct PreviewLoopOverlay: View {
     var body: some View {
         if loop.active {
             ZStack(alignment: .bottomTrailing) {
+                Color.clear
                 if let player = loop.player, let range = loop.range {
-                    Color.black
-                    LoopVideoSurface(player: player)
-                    Text("\(loop.playing ? "" : "Ⅱ  ")#\(range.current)   A \(range.a)   B \(range.b)")
+                    if loop.positioned {
+                        LoopVideoSurface(player: player).id(ObjectIdentifier(player))
+                    }
+                    Text("\(loop.playing ? "" : "Ⅱ  ")#\(range.current)   A \(range.a)   B \(range.b)   \(loop.speed, specifier: "%.4f")×")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.68))
                         .padding(5).background(.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 4))
                         .padding(10)
-                } else {
-                    ProgressView().padding()
                 }
             }
+            .overlay(alignment: .topLeading) {
+                if loop.showsHelp {
+                    PreviewLoopHelp().padding(12).allowsHitTesting(false)
+                }
+            }
+        }
+    }
+}
+
+private struct PreviewLoopHelp: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("A–B PLAYBACK").fontWeight(.semibold)
+            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 4) {
+                shortcut("Space", "Pause / resume")
+                shortcut("[  ]", "Set start / end")
+                shortcut(",  .", "Step back / forward 1 frame")
+                shortcut("<  >", "Jump back / forward 3 s")
+                shortcut("←  →", "Play previous / next thumbnail")
+                shortcut("-  =", "Speed ÷ / × 1.0618")
+                shortcut("0", "Reset speed to 1×")
+                shortcut("R", "Reset loop and speed")
+                shortcut("Esc", "Return to still preview")
+                shortcut("?", "Show / hide this help")
+            }
+        }
+        .font(.system(size: 12, weight: .medium, design: .monospaced))
+        .foregroundStyle(.white)
+        .shadow(color: .black, radius: 1, x: 1, y: 1)
+        .padding(10)
+        .background(.black.opacity(0.75))
+    }
+
+    private func shortcut(_ keys: String, _ action: String) -> some View {
+        GridRow {
+            Text(keys).foregroundStyle(Color(red: 0.60, green: 0.95, blue: 1))
+            Text(action)
         }
     }
 }
@@ -223,16 +286,31 @@ struct PreviewLoopOverlay: View {
 private struct LoopVideoSurface: NSViewRepresentable {
     let player: AVPlayer
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        view.layer = AVPlayerLayer(player: player)
+    // Keep the original preview underneath until the first positioned frame
+    // is drawable. Reveal the picture and its letterbox background together.
+    final class Surface: NSView {
+        var readiness: NSKeyValueObservation?
+    }
+
+    func makeNSView(context: Context) -> Surface {
+        let view = Surface()
+        let layer = AVPlayerLayer(player: player)
+        layer.opacity = 0
+        layer.backgroundColor = NSColor.black.cgColor
+        view.layer = layer
         view.wantsLayer = true
+        view.readiness = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak view] _, _ in
+            Task { @MainActor in
+                guard let layer = view?.layer as? AVPlayerLayer, layer.isReadyForDisplay else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.opacity = 1
+                CATransaction.commit()
+                view?.readiness = nil
+            }
+        }
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) {
-        if let layer = view.layer as? AVPlayerLayer, layer.player !== player {
-            layer.player = player
-        }
-    }
+    func updateNSView(_ view: Surface, context: Context) {}
 }

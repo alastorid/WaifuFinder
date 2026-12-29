@@ -41,17 +41,42 @@ func registerPreviewKeyRoutingTests() {
         await Task { @MainActor in
             let loop = PreviewLoop()
             defer { loop.stop() }
+            check(!loop.handle("?", repeated: false), "help requires loop mode")
+            check(!loop.handle("=", repeated: false), "speed keys require loop mode")
             loop.select(FrameFixture.make(id: "f4294967299", time: 2.5), in: directory)
+            check(!loop.positioned, "keep still preview while loading")
             loop.toggle()
-            for _ in 0..<200 where loop.active && loop.range == nil {
+            for _ in 0..<200 where loop.active && !loop.positioned {
                 try? await Task.sleep(for: .milliseconds(20))
             }
+            check(loop.positioned, "first seek completes even if paused on entry")
             checkEqual(loop.range?.a, 3, "second video uses local time")
             checkEqual(loop.range?.b, 11, "loop ends at member boundary")
             for key in [".", "[", ".", "]"] { check(loop.handle(key, repeated: false), "handled \(key)") }
             checkEqual(loop.range?.a, 4, "new start")
             checkEqual(loop.range?.b, 5, "new end")
+            check(loop.handle("=", repeated: false), "increase speed")
+            checkEqual(loop.speed, 1.0618, "one speed step")
+            check(loop.handle("?", repeated: false) && loop.showsHelp, "show hotkeys")
+            check(loop.handle("?", repeated: true) && loop.showsHelp, "held key keeps help visible")
+            check(loop.handle("?", repeated: false) && !loop.showsHelp, "hide hotkeys")
+            check(!loop.playing && loop.speed == 1.0618, "help preserves paused speed")
+            _ = loop.handle("=", repeated: true)
+            checkEqual(loop.speed, Float(1.0618 * 1.0618), "multiplicative repeats")
+            _ = loop.handle("-", repeated: false)
+            _ = loop.handle("-", repeated: false)
+            checkEqual(loop.speed, 1, "opposite presses cancel")
+            _ = loop.handle("-", repeated: false)
+            checkEqual(loop.speed, Float(1.0 / 1.0618), "reciprocal slow step")
+            _ = loop.handle("0", repeated: false)
+            checkEqual(loop.speed, 1, "zero restores normal speed")
+            checkEqual(loop.range?.a, 4, "zero keeps A")
+            checkEqual(loop.range?.b, 5, "zero keeps B")
+            checkEqual(loop.range?.current, 5, "zero keeps playhead")
+            check(!loop.playing, "speed changes preserve pause")
+            _ = loop.handle("=", repeated: false)
             _ = loop.handle("r", repeated: false)
+            checkEqual(loop.speed, 1, "master reset restores speed")
             check(!loop.playing, "reset keeps pause")
             checkEqual(loop.range?.current, 3, "paused reset returns to thumbnail")
             loop.select(FrameFixture.make(id: "f6", time: 1), in: directory)
@@ -65,6 +90,7 @@ func registerPreviewKeyRoutingTests() {
             _ = loop.handle("]", repeated: false)
             _ = loop.handle(",", repeated: false)
             loop.toggle()
+            _ = loop.handle("=", repeated: false)
             var reachedB = false
             var wrapped = false
             for _ in 0..<200 {
@@ -73,7 +99,17 @@ func registerPreviewKeyRoutingTests() {
                 if reachedB && loop.range?.current == 6 { wrapped = true; break }
             }
             check(wrapped, "native playback includes B and loops back to A")
+            for _ in 0..<100 where loop.player?.rate == 0 {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            checkEqual(loop.player?.rate, 1.0618, "loop restart uses selected speed")
+            _ = loop.handle("0", repeated: false)
+            checkEqual(loop.player?.rate, 1, "live speed reset without pausing")
+            _ = loop.handle("?", repeated: false)
+            check(loop.showsHelp && loop.playing, "help leaves playback running")
             loop.stop()
+            check(!loop.positioned, "next entry must await a fresh seek")
+            check(!loop.showsHelp, "leaving loop closes help")
             check(!loop.active && loop.player == nil, "exit releases playback")
         }.value
     })

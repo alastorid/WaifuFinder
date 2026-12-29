@@ -623,9 +623,12 @@ focused frame in motion.
   frame number and both markers. **[** sets A and **]** sets B, including that
   frame. **Space** pauses or resumes. **,** and **.** pause and step one frame
   backward or forward. **<** and **>** jump three seconds, pausing if the jump
-  leaves the loop. **R** restores the original bounds and returns to the thumbnail
+  leaves the loop. **−** divides speed by 1.0618 and **=** multiplies it by
+  1.0618. **0** restores 1× without moving the playhead or changing the markers.
+  **R** restores 1× and the original bounds and returns to the thumbnail
   without changing play/pause. **←** and **→** start a fresh loop at the adjacent
-  thumbnail. **Esc** returns to still preview.
+  thumbnail. **?** toggles the shortcut guide in the top-left corner.
+  **Esc** returns to still preview.
 - **Sort and Filter** (right) — **Minimal Visual Distance** is the only sorting signal
   on by default. It arranges all
   shown photos along an approximate shortest visual path using the same FeaturePrint
